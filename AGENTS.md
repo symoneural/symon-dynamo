@@ -1,229 +1,132 @@
-<!--
-SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
--->
+# AGENTS.md — SyMoNeuRaL Organization Master Rulebook
 
-# Dynamo — Agent Guide
+Applies to the entire `symoneural` GitHub organization (all 34 repositories) and
+local bare-metal workspace under `/home/google/Desktop/Antigravity-Projects/symoneural-org/`.
 
-[`README.md`](README.md) explains what Dynamo is and what it supports.
+Every AI coding agent (Antigravity, Codex, Claude, or any other tool) and human
+contributor MUST follow these non-negotiable rules before editing or running code.
 
-## Repository Map
+---
 
-| Path | Contents |
-|------|----------|
-| `lib/` | Rust crates, including `runtime`, `llm`, `kv-router`, `mocker`, `backends/*` (the SGLang, vLLM, TensorRT-LLM, LPX, Triton and experimental robot-policy engines, and the SGLang and vLLM `/generate` formats), `sidecar/*` (engine gRPC sidecars), and `bindings/python` (the PyO3 extension, built with maturin, outside the Cargo workspace) |
-| `components/src/dynamo/` | Python packages: `frontend`, `planner`, `router`, `vllm`/`sglang`/`trtllm`/`tokenspeed` backends, `mocker`, `profiler`, and more |
-| `deploy/` | Kubernetes `operator`, Helm charts, `inference-gateway` ext-proc, `observability` |
-| `container/` | Dockerfiles and build scripts for runtime and dev images |
-| `docs/fern/` | Fern docs site; pages are in `pages/` |
-| `examples/`, `recipes/` | Runnable examples and deployment recipes |
-| `benchmarks/`, `tests/` | Benchmark harnesses and the top-level pytest suite |
-| `.ai/` | Topic guidelines for agents (pytest, Python, CI, launch scripts, AISimulate, and metrics, logs, and traces); read the matching one before writing that kind of code |
-| `skills/` | Agent skills (see [Skills](#skills)) |
-| `agents/`, `agent-docs/` | Role contracts, guides, and rules for the recipe optimization loop |
+## 1. Non-Negotiable Architecture Rules
 
-## Ecosystem
+### 1.1 Bare-Metal Only (Zero Docker / Zero Containers)
+- All SyMoNeuRaL workloads run directly on bare-metal Linux (Arch Linux, NVIDIA
+  RTX 5070 Ti 16 GiB VRAM) behind our private firewall.
+- NEVER create `docker-compose.yml`, Dockerfiles, or container wrappers.
+- Use native Linux binaries, shared virtual environments (`/home/google/stacks/.venv-src`),
+  POSIX named pipes (`/tmp/symon-pipes`), and shared memory (`/dev/shm/symon`).
 
-Dynamo serves [vLLM](https://github.com/vllm-project/vllm),
-[SGLang](https://github.com/sgl-project/sglang),
-[TensorRT-LLM](https://github.com/NVIDIA/TensorRT-LLM), and
-[TokenSpeed](https://github.com/lightseekorg/tokenspeed). Related projects:
-[NIXL](https://github.com/ai-dynamo/nixl) (KV-cache transfer),
-[AIPerf](https://github.com/ai-dynamo/aiperf) (load generation),
-[AISimulate](https://pypi.org/project/aisim/) (offline configuration search),
-[ModelExpress](https://github.com/ai-dynamo/modelexpress) (GPU-to-GPU weight streaming), and
-[Grove](https://github.com/ai-dynamo/grove) (Kubernetes gang scheduling).
+### 1.2 Zero-HTTP Local Data Plane (`stdio` Binary Piping & `/dev/shm`)
+- NEVER use HTTP, REST, FastAPI, or OpenAI-compatible web endpoints for local
+  video frame transport, AI quantization/inference data transport, or local
+  storage-to-encoder transfers behind our private firewall.
+- All local machine-to-machine data between MinIO S3, FFmpeg, AI vision/quantization
+  models, and SVT-AV1 MUST use zero-HTTP `stdio` binary piping (`stdin` / `stdout`
+  via `sys.stdin.buffer` / `sys.stdout.buffer` or POSIX named pipes in
+  `/tmp/symon-pipes`) or `/dev/shm/symon` shared memory.
+- Reference zero-HTTP pipeline shape:
+  `mc cat / rclone cat -> ffmpeg -f rawvideo - | symon-pulse stdio worker | SvtAv1EncApp -i stdin ...`
+- For native C++ `llama.cpp` + `mtmd` multimodal vision inference, invoke
+  `symon-stdio` (isolated FD 1 via `dup`, zero TCP sockets, zero HTTP ports).
 
-## Skills
+### 1.3 Reuse Existing `symoneural` Stack (Zero Generic Placeholder Wrappers)
+- NEVER write generic placeholder AI wrappers or stub model servers from scratch.
+- Always reuse our verified local `symoneural` repositories and patterns:
+  - **Studio, VRAM Fit, Shared PyTorch & S3 Sync:**
+    `/home/google/Desktop/Antigravity-Projects/symon-long-context-studio` (branch
+    `feat/symon-compute-launcher`) — `stack.sh`, `symon-compute.sh`, `fit.py`,
+    `host.sh storage` (`~/.config/symon-stacks/storage.env` + `rclone`), and
+    prebuilt PyTorch 2.17 CUDA 13.5 sm_120 wheels in `/home/google/stacks/.venv-src`.
+  - **Quantization & Native Inference Engines:**
+    `/home/google/stacks/symon-exllamav3` (`convert.py` EXL3 conversion & GPU runtime)
+    and `symon-llama.cpp` + `/home/google/Desktop/Antigravity-Projects/SyMonML-PyTorch-Build/engine/cpp/`
+    (`apply_symon_arch.py` for `general.architecture = "symon"`, `build_symon_stdio.sh`,
+    and `symon_stdio.cpp`).
+  - **Existing `stdio` Bridge & MinIO S3 Patterns:**
+    `/home/google/Desktop/Antigravity-Projects/KalshiLab/linuxfrontend/model_bridge.py`
+    (`StdioModelAdapter`), `SyMonML-PyTorch-Build/engine/api/stdio_server.py`, and
+    `/home/google/Desktop/Antigravity-Projects/KalshiLab/linuxfrontend/s3_storage.py`
+    (zero-dependency AWS SigV4 MinIO client).
 
-Skills live canonically in `skills/`; `.agents/skills/` and `.claude/skills/` are symlinks
-to it — edit only the canonical copy. Discovery through them needs a checkout with
-`core.symlinks=true`.
+### 1.4 Unified SyMoNeuRaL Auth, Caddy Routing, GPU Telemetry & Licensing
+- **Strip Upstream Branding:** Every web frontend and proxy (`symon-stage`,
+  `symon-iptv`, `symon-cast`, studios, consoles) MUST strip upstream branding and
+  retain `LICENSE-SYMON-SAYS.md` alongside `THIRD_PARTY_NOTICES.md` for legal
+  compliance with permissive MIT/BSD/Apache 2.0 upstream notices.
+- **Native SyMoNeuRaL Auth:** Reuse `/home/google/Desktop/Antigravity-Projects/KalshiLab/linuxfrontend/user_store.py`
+  (PBKDF2-HMAC-SHA256 in `~/.config/symon/users.json`, mode `0600`, outside git).
+  NEVER hijack frontend user login with external `github.com` redirects.
+- **Unified Caddy Routing:** Follow `/home/google/Desktop/Antigravity-Projects/symoneural-org/Caddyfile.symoneural-web`
+  and `KalshiLab/backend/caddy/Caddyfile.symoneural-kalshilab` (local Unix admin
+  socket `/run/caddy/admin.sock`, HSTS, `flush_interval -1` unbuffered streaming,
+  loopback `127.0.0.1` service binds behind our single SyMoNeuRaL gateway).
+- **Live GPU VRAM Telemetry:** Reuse `/home/google/Desktop/Antigravity-Projects/KalshiLab/linuxfrontend/hardware_telemetry.py`
+  (`nvidia-smi` live reads for VRAM MiB, utilization %, temperature C, power W,
+  P-state). NEVER display synthetic or estimated hardware numbers.
 
-**Build, debug, and measure:**
+---
 
-- `debug-session` — investigate a bug with a persistent worklog: capture the environment, rebuild, reproduce
-- `dynamo-frontend-benchmark` — benchmark and profile the frontend against `dynamo.mocker` workers
-- `dynamo-kv-replay-parity` — byte-parity and paired performance campaigns for offline KV-aware replay
-- `dynamo-clone-hotpath-audit` — audit Rust hot-path `.clone()` calls
-- `dynamo-agent-harness` — drive Claude Code, Codex, or OpenCode sessions through a Dynamo endpoint over ACP
+## 2. Engineering Discipline, Security & Handover Rules
 
-**Pull requests, review, and CI:**
+- **Secret & Credential Hygiene:** Never commit API keys, private `.pem` files,
+  tokens, `~/.config/symon*` files, `.venv*`, `private/`, live trading ledgers,
+  raw model weights, or generated logs into git. Audit `.gitignore` and staged
+  diffs before every commit.
+- **Folder & Branch Discipline:** Respect repository boundaries (for example,
+  never modify `KalshiLab/bensoriginalcode/` without explicit owner approval, and
+  never overwrite active feature branches like `feat/fastapi-stdio-s3-studio` or
+  `feat/symon-compute-launcher`).
+- **Coding Style & Tests:** Use 4-space indentation in Python, `snake_case` for
+  functions/modules, `PascalCase` for classes, `UPPER_CASE` for constants, and
+  `Decimal` or integer cents for money. Run focused unit tests (`unittest` /
+  `pytest` / `bash -n`) before committing.
+- **Commits & Handover:** Use short, clear commit subjects. Before ending or
+  pausing a session, check `git status` and update repo handover notes in place
+  so any next agent can resume cleanly without context loss.
 
-- `pr-checklist` — check a PR for design fit, tests, code quality, and description, when making or reviewing one
-- `dynamo-perf-best-practices` — check hot-path changes in a PR against Dynamo's performance practices; pr-checklist runs it
-- `graham-code-review` — strict Rust/systems review in Graham King's style
-- `visual-review` — interactive HTML review dashboard for a PR or diff
-- `pr-monitor` — a PR's CI status, why full CI has or has not triggered, and failure root cause against `main`
-- `dynamo-issue-first` — start work from a tracked issue and reference it from the PR
-- `repo-codeowners` — who reviews a change, fixing the `codeowners` check, changing review routing
-- `dynamo-release-cherry-pick` — land a fix on a release branch: cherry-pick, release-only fix, or external Cherry-Pick Request
+---
 
-**Design proposals (DEPs):**
+## 3. Complete `symoneural` Organization Map (34 Repositories)
 
-- `dep-create` — propose a feature or architecture change as a Dynamo Enhancement Proposal issue
-- `dep-status` — check where a DEP stands, or list DEPs by lifecycle state or area
-- `dep-update` — move a DEP through triage, PIC assignment, review, and approval
+### Tier 1: Media, Streaming & Vision Suite (`symon-main`)
+- `symon-pulse` (`https://github.com/symoneural/symon-pulse`) — Zero-HTTP `stdio` AI quantization, psycho-visual QP optimization & SVT-AV1 core encoder (`core-encoder/`, `neural-qp-pipe/`).
+- `symon-iptv` (`https://github.com/symoneural/symon-iptv`) — Bare-metal IPTV channel engine, local MinIO S3 storage sync & adaptive VOD `stdio` AV1 pipeline.
+- `symon-stage` (`https://github.com/symoneural/symon-stage`) — SyMoNeuRaL creator live streaming, OBS RTMP/SRT ingest, live chat & Live-to-VOD MinIO archiving.
+- `symon-cast` (`https://github.com/symoneural/symon-cast`) — Ultra-low-latency WebRTC/SRT/HLS/RTSP bare-metal edge router & `/iptv-routing` M3U8 distribution.
 
-**Docs** (any change under `docs/`, `examples/`, or `recipes/`):
+### Tier 2: Studios, Web Consoles & Orchestration
+- `KalshiLab` (`https://github.com/symoneural/KalshiLab`) — SyMoNeuRaL unified web gateway, native auth, RTX 5070 Ti telemetry, RavenCalc, MCP PKCE & KalshiLab trading desk (`bensoriginalcode/` isolated).
+- `symon-long-context-studio` (`https://github.com/symoneural/symon-long-context-studio`) — Primary bare-metal model studio (branch `feat/symon-compute-launcher`), VRAM fit (`fit.py`), HF/MinIO S3 model sync & ExLlamaV3/PyTorch stack builder.
+- `symon-multi-model-workflow-studio` (`https://github.com/symoneural/symon-multi-model-workflow-studio`) — Multi-model orchestration studio UI & pipeline coordinator.
+- `symon-local-model-runner` (`https://github.com/symoneural/symon-local-model-runner`) — Bare-metal local model execution runner.
+- `symon-model-training-studio` (`https://github.com/symoneural/symon-model-training-studio`) — Local fine-tuning, adapter training & dataset preparation studio.
+- `symon-offline-multimodal-server` (`https://github.com/symoneural/symon-offline-multimodal-server`) — Offline vision/audio/text multimodal inference runtime.
+- `symon-distributed-inference-cloud` (`https://github.com/symoneural/symon-distributed-inference-cloud`) — Multi-node private LAN/WireGuard distributed inference orchestration.
+- `symon-agent-serving-api` (`https://github.com/symoneural/symon-agent-serving-api`) — Agent orchestration & serving layer for SyMoNeuRaL workflows.
+- `symon-Multi-Model-Workflows` (`https://github.com/symoneural/symon-Multi-Model-Workflows`) — Multi-model workflow definitions and chained agent pipelines.
 
-- `dynamo-docs` — add, update, move, or remove docs-site content per the style guide
-- `fern-components` — pick and use Fern MDX components on a page
-- `fern-navigation` — Fern site navigation and structure in `docs.yml`
+### Tier 3: Production Inference & NIM Stacks
+- `symon-sglang-nim-stack` (`https://github.com/symoneural/symon-sglang-nim-stack`) — SGLang production inference stack.
+- `symon-vllm-nim-stack` (`https://github.com/symoneural/symon-vllm-nim-stack`) — vLLM production inference stack.
+- `symon-lmdeploy-stack` (`https://github.com/symoneural/symon-lmdeploy-stack`) — LMDeploy TurboMind/PyTorch inference stack.
+- `symon-nim-deploy` (`https://github.com/symoneural/symon-nim-deploy`) — Bare-metal NIM deployment manifests & tooling.
+- `symon-dynamo` (`https://github.com/symoneural/symon-dynamo`) — Disaggregated serving & KV-cache routing runtime.
+- `symon-tabbyAPI` (`https://github.com/symoneural/symon-tabbyAPI`) — ExLlamaV3 inference host (rebranded model alias `symon`).
+- `symon-lms` (`https://github.com/symoneural/symon-lms`) — Local model management CLI & registry utilities.
 
-**Deploy and operate:**
-
-- `dynamo-find-serving-recipe` — find the best known serving configuration for a model, hardware, and workload, with provenance
-- `dynamo-router-starter` — start or patch router modes and smoke-test the endpoint
-- `dynamo-interconnect-check` — validate NIXL/UCX/NCCL readiness for disaggregated serving
-- `dynamo-troubleshoot` — diagnose failed or unhealthy deployments
-- `dynamo-profile-with-nsight-operator` — profile chosen components with Nsight Systems through Nsight Operator and verify every report arrived
-
-**Recipe optimization loop** — start from
-[`agent-docs/guides/optimization/optimize-loop.md`](agent-docs/guides/optimization/optimize-loop.md),
-which sequences these skills:
-
-- `synthesize-user-workload` — interview the user, capture their baseline DGD, and write the workload contract
-- `author-baseline-dgd` — draft a baseline DGD when no recipe matches, for the user's confirmation
-- `dynamo-deploy-recipe` — deploy one assigned DGD and smoke-test its API
-- `configure-aiperf-benchmark` — freeze a comparable AIPerf workload for a deployed candidate
-- `run-aiperf-benchmark` — run and collect one AIPerf Kubernetes benchmark
-- `analyze-aiperf-results` — validate AIPerf results and compare them against SLOs and prior runs
-- `consult-perf-knowledge` — select one evidence-backed optimization proposal
-- `create-optimization-hypothesis` — turn a proposal into a challenger-ready DGD draft
-- `perform-adversarial-review` — challenge a DGD draft before it consumes GPU time
-- `report-skillpack-issue` — file a sanitized, operator-approved issue for a defect in these skills or guides
-
-## Build and Test
-
-### Published builds
-
-Use a published build when you do not need to change it. Nightly CI builds `main` and
-publishes the artifacts below; see
-[Nightly Releases](docs/fern/pages/reference/general/nightly-releases.md) for details.
-
-| Artifact | Where |
-|----------|-------|
-| Runtime images | `nvcr.io/nvidia/ai-dynamo/{vllm,sglang,tensorrtllm}-runtime-nightly`, tag `latest` or `YYYYMMDD-<shortsha>`; add `-efa` to either tag for the AWS EFA build |
-| Component images | `nvcr.io/nvidia/ai-dynamo/{kubernetes-operator,dynamo-frontend,dynamo-planner}-nightly` |
-| Python wheels | `ai-dynamo` and `ai-dynamo-runtime` (Python 3.11+) on `https://pypi.nvidia.com/`: `uv pip install --pre --extra-index-url https://pypi.nvidia.com/ ai-dynamo` |
-| Helm chart | `dynamo-platform-nightly` on NGC |
-| Stable and prerelease builds, Rust crates | [Release Artifacts](docs/fern/pages/reference/general/release-artifacts.mdx) |
-
-Pin the dated tag to reproduce a result; `latest` moves every night. To see the engine
-version in an image, run `docker run --rm <image> pip show vllm`.
-
-### Build from source
-
-Install the system packages, Rust, and `uv` from
-[Building from Source](docs/fern/pages/developer-guide/advanced-customizations/building-from-source.md),
-plus:
-
-- protoc 3.15 or newer (CI uses 30.2 from the
-  [protobuf releases](https://github.com/protocolbuffers/protobuf/releases))
-- Python 3.11 or newer (`uv venv` can download one)
-
-Python dev build (bindings + wheel, editable):
-
-```bash
-uv venv .venv && source .venv/bin/activate
-uv pip install pip 'maturin[patchelf]'
-cd lib/bindings/python
-maturin develop --uv --features kv-indexer,slot-tracker,select-service,mm-routing,ais-forward-pass,request-trace-s3
-cd -
-uv pip install -e lib/gpu_memory_service
-uv pip install -e .
-python3 -m dynamo.frontend --help   # verify
-```
-
-The features match the CI wheel. Without `kv-indexer`, router tests that start a standalone
-indexer fail. Python edits under `components/src/` take effect without a rebuild. After a
-Rust change that Python uses, rerun the `maturin develop` command.
-
-To work against an engine, build a `local-dev` image and mount your worktree into it.
-[`container/README.md`](container/README.md) describes every target.
-
-```bash
-container/render.py --framework vllm --target local-dev --output-short-filename
-docker build --build-arg USER_UID=$(id -u) --build-arg USER_GID=$(id -g) \
-  -t dynamo:latest-vllm-local-dev -f container/rendered.Dockerfile .
-container/run.sh --mount-workspace -it --image dynamo:latest-vllm-local-dev
-```
-
-### Rust: build and test efficiently
-
-Times on a 24-core workstation (October 2026, rustc 1.96.1), for relative cost:
-
-| After you edit | Command | Time |
-|----------------|---------|------|
-| `dynamo-kv-router` | `cargo check -p dynamo-kv-router` | 2 s |
-| `dynamo-kv-router` | `cargo test -p dynamo-kv-router --lib scheduling::` (277 tests) | 11 s |
-| a sidecar | `cargo build` with the sidecar `-p` set below | 10–15 s |
-| `dynamo-llm` | `cargo check -p dynamo-llm` | 17 s |
-| `dynamo-llm` | `cargo test -p dynamo-llm --test http-service`, build and run | 39 s |
-| `dynamo-llm` | `cargo test -p dynamo-llm --lib`: build, then run the unit tests | 70 s + 22 s |
-| `dynamo-llm` | `cargo test -p dynamo-llm`: build every test target, before running any | 97 s |
-| `dynamo-llm` | `maturin develop --uv` in `lib/bindings/python` | 94 s |
-| nothing, in a new worktree | first `dynamo-llm` test build / sidecar set / bindings | 4 / 5.5 / 5.6 min |
-
-The edit loop:
-
-```bash
-# 1. Type-check only the crate you are editing, until it compiles.
-cargo check -p dynamo-kv-router
-
-# 2. Run only the tests you need: name one target, then filter by test path.
-cargo test -p dynamo-kv-router --lib scheduling::
-cargo test -p dynamo-llm --test http-service
-cargo test -p dynamo-llm --lib -- <name> <other_name>   # several filters at once
-
-# 3. Before you push, format and lint the crates you touched as CI does.
-cargo fmt --all
-cargo clippy --locked --no-deps -p dynamo-kv-router --all-targets -- -D warnings
-```
-
-- **Name the test target** (`--lib` or `--test <name>`). Plain `cargo test -p dynamo-llm`
-  builds every test binary.
-- **Don't set `RUSTFLAGS`.** It replaces the flags in [`.cargo/config.toml`](.cargo/config.toml)
-  and rebuilds every dependency, and unsetting it rebuilds them again.
-- **Build the sidecars with one `-p` set:**
-  `-p dynamo-vllm-sidecar -p dynamo-sglang-sidecar -p dynamo-trtllm-sidecar -p dynamo-lpx-sidecar -p dynamo-sidecar-testkit -p dynamo-sglang -p dynamo-vllm -p dynamo-trtllm -p dynamo-lpx`.
-  A different set changes features and rebuilds `dynamo-llm`. The last four hold the SGLang, vLLM, TensorRT-LLM and LPX engines and their unit tests.
-- **Reuse your worktree.** A new one starts with an empty build cache (last row of the table).
-- **Profiling:** `--profile profiling` is release with symbols; `-p dynamo-llm --features nvtx`
-  adds NVTX ranges.
-- CI's non-default feature checks are in [`pre-merge.yml`](.github/workflows/pre-merge.yml).
-  Each is a separate cold build (about 4 min), so run only the one you touched.
-
-### Python tests
-
-Run the tests that cover your change, by file or test ID; leave marker sweeps to CI.
-Use `python3 -m pytest` so the venv's pytest and packages are used.
-
-```bash
-# One test while you iterate, then the related tests in its file.
-python3 -m pytest "tests/router/test_router_e2e_with_mockers.py::test_router_decisions[local_indexer-tcp]" -q
-python3 -m pytest tests/router/test_router_e2e_with_mockers.py -k "test_router_decisions and not disagg" -q
-
-# GPU end to end: the same, on the backend's serve tests.
-python3 -m pytest tests/serve/test_vllm.py -k guided_decoding -s
-```
-
-`dynamo.mocker` stands in for an engine, so router, planner, and frontend changes can be
-tested end to end without a GPU. Outside the dev containers, install the test plugins with
-`uv pip install -r container/deps/requirements.test.txt`, and put `etcd` and `nats-server` on
-`PATH`: integration fixtures start their own instances. Tests download their Hugging Face
-model unless you pass `--models-dir`. Before writing tests, read
-[`tests/README.md`](tests/README.md), [`.ai/pytest-guidelines.md`](.ai/pytest-guidelines.md),
-and [`.ai/test-model-size-guardrails.md`](.ai/test-model-size-guardrails.md).
-
-### Lint
-
-Run `pre-commit install` once; the hooks, including the DCO sign-off check, then run on every
-commit. To check before committing, run `pre-commit run --files <changed files>`.
-
-## Pull Requests
-
-Run the `pr-checklist` skill when you make or review a pull request.
-[`CONTRIBUTING.md`](CONTRIBUTING.md) covers DCO sign-off, commit titles, and how full CI is
-triggered.
+### Tier 4: Core Engines, Quantization & ML Runtimes
+- `symon-vllm` (`https://github.com/symoneural/symon-vllm`) — High-throughput PagedAttention inference engine.
+- `symon-vllm-gguf-plugin` (`https://github.com/symoneural/symon-vllm-gguf-plugin`) — GGUF loader plugin for `symon-vllm`.
+- `symon-llmfit` (`https://github.com/symoneural/symon-llmfit`) — Rust hardware & VRAM model-fit calculator.
+- `symon-sglang` (`https://github.com/symoneural/symon-sglang`) — Structured generation & RadixAttention runtime.
+- `symon-LocalAI` (`https://github.com/symoneural/symon-LocalAI`) — Multi-backend local AI runtime.
+- `symon-llama.cpp` (`https://github.com/symoneural/symon-llama.cpp`) — Core C++/CUDA GGUF quantization (`llama-quantize`) and `mtmd` vision engine.
+- `symon-pytorch` (`https://github.com/symoneural/symon-pytorch`) — Source-built PyTorch CUDA 13.5 sm_120 (RTX 5070 Ti Blackwell) runtime.
+- `symon-transformers` (`https://github.com/symoneural/symon-transformers`) — Model architectures, tokenizers & checkpoint conversion utilities.
+- `symon-lmdeploy` (`https://github.com/symoneural/symon-lmdeploy`) — AWQ/FP8 quantization & TurboMind runtime.
+- `symon-mlx` (`https://github.com/symoneural/symon-mlx`) — Apple Silicon array framework for partner/edge nodes.
+- `symon-exllamav3` (`https://github.com/symoneural/symon-exllamav3`) — EXL3 quantization (`convert.py`) & Blackwell CUDA inference kernel library.
+- `SyMonML-PyTorch-Build` (`https://github.com/symoneural/SyMonML-PyTorch-Build`) — Native C++ zero-HTTP `symon-stdio` engine, `apply_symon_arch.py` (`general.architecture = "symon"`), and SyMonML build suite.
+- `symon-mlx-lm` (`https://github.com/symoneural/symon-mlx-lm`) — MLX language model conversion & local runner.
+- `symon-ggml` (`https://github.com/symoneural/symon-ggml`) — Low-level tensor library underlying `symon-llama.cpp`.
